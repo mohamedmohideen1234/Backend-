@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Admin — Telegram Participants & Orders</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #fffdf7; color: #1f1716; margin: 0; padding: 24px; }
+    .wrap { max-width: 960px; margin: 0 auto; }
+    .card { background: #fff; border: 1.5px solid #f2e2ba; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+    .chip { display: inline-flex; align-items: center; gap: 8px; background: #fff8dc; border: 1px solid #e5c158; border-radius: 999px; padding: 6px 12px; font-weight: 600; }
+    .copy-btn { border: none; background: #d9232e; color: #ffc107; border-radius: 6px; padding: 4px 8px; cursor: pointer; font-weight: 700; }
+    input, button, select { padding: 9px 12px; border-radius: 8px; border: 1px solid #ccc; font: inherit; }
+    .btn-primary { background: #d9232e; color: #ffc107; border: none; font-weight: 700; cursor: pointer; }
+    .order { border-top: 1px dashed #e6d5a8; padding-top: 12px; margin-top: 12px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div id="loginBox" class="card" style="max-width:380px;margin:60px auto;">
+      <h2>Admin Login</h2>
+      <div class="row">
+        <input id="passInput" type="password" placeholder="ADMIN_PASSWORD" style="flex:1;" />
+        <button class="btn-primary" id="loginBtn">Enter</button>
+      </div>
+    </div>
+
+    <div id="panel" style="display:none;">
+      <div class="card">
+        <div class="row" style="justify-content:space-between;">
+          <h2>Telegram Participants (<span id="sourceLabel">none</span>)</h2>
+          <button id="refreshBtn">Refresh</button>
+        </div>
+        <div id="participantsBox" class="row" style="margin-top:12px;"></div>
+        <div class="row" style="margin-top:12px;">
+          <input id="manualIdInput" placeholder="Add Chat ID to RAM (e.g. -100123...)" />
+          <button id="addIdBtn">Add to RAM</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <h2>Orders</h2>
+        <div id="ordersBox"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    let pass = sessionStorage.getItem('hf_admin_pass') || '';
+
+    async function copyText(text, btn) {
+      await navigator.clipboard.writeText(text);
+      const prev = btn.textContent;
+      btn.textContent = '✓';
+      setTimeout(() => (btn.textContent = prev), 1200);
+    }
+
+    async function loadData() {
+      const res = await fetch('/api/admin/orders', { headers: { 'x-admin-password': pass } });
+      if (res.status === 401) {
+        sessionStorage.removeItem('hf_admin_pass');
+        document.getElementById('loginBox').style.display = 'block';
+        document.getElementById('panel').style.display = 'none';
+        return;
+      }
+      const data = await res.json();
+      document.getElementById('loginBox').style.display = 'none';
+      document.getElementById('panel').style.display = 'block';
+
+      const tg = data.telegram || {};
+      const ids = tg.activeParticipantIds || [];
+      document.getElementById('sourceLabel').textContent = `source: ${tg.source || 'none'}, count: ${ids.length}`;
+
+      const pBox = document.getElementById('participantsBox');
+      if (!ids.length) {
+        pBox.innerHTML = '<span>No participants in RAM or ENV secrets yet. Ask users to send /start to the bot.</span>';
+      } else {
+        pBox.innerHTML = ids.map((id) => {
+          const meta = (tg.ramParticipants || []).find((p) => p.chatId === id);
+          const label = meta?.username ? `${id} (${meta.username})` : id;
+          return `<span class="chip"><code>${label}</code><button class="copy-btn" title="Copy ID" onclick="copyText('${id}', this)">📋</button></span>`;
+        }).join('');
+      }
+
+      const oBox = document.getElementById('ordersBox');
+      const orders = data.orders || [];
+      oBox.innerHTML = orders.length
+        ? orders.map((o) => `
+            <div class="order">
+              <div>
+                <strong>${o.orderId}</strong> — ${o.restaurantName}<br/>
+                <small>${o.customer?.name} (${o.customer?.phone}) • ${o.paymentMethod}</small>
+              </div>
+              <div><strong>₹${o.total}</strong> • ${o.status}</div>
+            </div>`).join('')
+        : '<p>No orders yet.</p>';
+    }
+
+    document.getElementById('loginBtn').onclick = () => {
+      pass = document.getElementById('passInput').value.trim();
+      sessionStorage.setItem('hf_admin_pass', pass);
+      loadData();
+    };
+    document.getElementById('refreshBtn').onclick = loadData;
+    document.getElementById('addIdBtn').onclick = async () => {
+      const chatId = document.getElementById('manualIdInput').value.trim();
+      if (!chatId) return;
+      await fetch('/api/admin/participants', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-admin-password': pass },
+        body: JSON.stringify({ chatId }),
+      });
+      document.getElementById('manualIdInput').value = '';
+      loadData();
+    };
+    if (pass) loadData();
+  </script>
+</body>
+</html>
